@@ -1,0 +1,81 @@
+{
+  "name": "brokersocket",
+  "version": "0.5.0",
+  "description": "Official TypeScript and Node.js SDK for the Brokersocket API: hosted MetaTrader 5, MetaTrader 4 (MT5/MT4) and cTrader accounts, live price streams, the Trade copier and webhooks, with zero dependencies.",
+  "keywords": [
+    "brokersocket",
+    "metatrader5",
+    "mt5",
+    "metatrader4",
+    "mt4",
+    "metatrader",
+    "mt5-api",
+    "mt4-api",
+    "ctrader",
+    "ctrader-api",
+    "trade-copier",
+    "copy-trading",
+    "webhooks",
+    "websocket",
+    "price-stream",
+    "trading",
+    "trading-api",
+    "forex",
+    "algotrading",
+    "algorithmic-trading",
+    "rest-api",
+    "sdk",
+    "typescript",
+    "nodejs"
+  ],
+  "homepage": "https://brokersocket.com",
+  "bugs": {
+    "url": "https://github.com/brokersocket/brokersocket-node/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brokersocket/brokersocket-node.git"
+  },
+  "license": "MIT",
+  "author": "Brokersocket <tech@brokersocket.com>",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "check": "pnpm lint && pnpm typecheck && pnpm generate:check && pnpm test",
+    "generate": "node scripts/generate.mjs",
+    "generate:check": "node scripts/generate.mjs --check",
+    "lint": "biome ci .",
+    "format": "biome check --write .",
+    "prepack": "pnpm build",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pack:check": "node scripts/pack-check.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "22.20.7",
+    "@types/ws": "8.18.2",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "ws": "8.23.1"
+  },
+  "packageManager": "pnpm@10.20.0"
+}

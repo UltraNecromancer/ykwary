@@ -1,0 +1,214 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+import type { Blocking, KillSwitchView } from "./types.js";
+
+/** The base of every error this SDK raises itself. */
+export class BrokersocketError extends Error {
+  /** On every error from a trade call: the key it sent, to retry later with the same one. */
+  idempotencyKey?: string;
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = new.target.name;
+  }
+}
+
+/**
+ * The network failed: no usable answer came back. When it failed part way through an answer,
+ * `status` is that answer's HTTP status and `raw` the part of its body that arrived; otherwise null.
+ */
+export class APIConnectionError extends BrokersocketError {
+  readonly status: number | null;
+  readonly raw: string | null;
+
+  constructor(message: string, options?: ErrorOptions & { status?: number; raw?: string }) {
+    super(message, options);
+    this.status = options?.status ?? null;
+    this.raw = options?.raw ?? null;
+  }
+}
+
+/** An attempt took longer than its timeout. */
+export class APITimeoutError extends APIConnectionError {}
+
+export interface APIErrorFields {
+  status: number;
+  code: string | null;
+  body: unknown;
+  raw: string;
+  message?: string;
+}
+
+/**
+ * The API answered with a refusal, or with something that isn't its JSON.
+ *
+ * `code` is the API's `error` code, or null when the answer had none (such as a 400 with no body,
+ * or a page from a proxy). `body` is the parsed JSON, when there was some; `raw` is the body's text.
+ */
+export class APIError extends BrokersocketError {
+  readonly status: number;
+  readonly code: string | null;
+  readonly body: unknown;
+  readonly raw: string;
+
+  constructor(fields: APIErrorFields) {
+    super(fields.message ?? describe(fields));
+    this.status = fields.status;
+    this.code = fields.code;
+    this.body = fields.body;
+    this.raw = fields.raw;
+  }
+}
+
+function describe({ status, code, body }: APIErrorFields): string {
+  const apiMessage = isRecord(body) && typeof body.message === "string" ? body.message : undefined;
+  const head = code ? `${status} ${code}` : `${status}`;
+  return apiMessage ? `${head}: ${apiMessage}` : `${head}: the API's answer had no error message`;
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 401: the key is missing, wrong, or was rolled. */
+export class AuthenticationError extends APIError {}
+
+/** 404: no such account, order, position, request or symbol, or no such copier, webhook or route (`not_found`). */
+export class NotFound extends APIError {}
+
+/**
+ * 400 with no body, 413 `payload_too_large`, or 422 `invalid_request`, `invalid`, `magic_reserved`,
+ * `not_supported_on_mt4` or `not_supported_on_ctrader` (an MT4 or cTrader account and something its
+ * platform can't do), or `filling_unavailable` (an MT5 order or close without `type_filling` whose symbol
+ * can't decide one: name `type_filling`). Nothing was sent or changed.
+ */
+export class InvalidRequest extends APIError {
+  /**
+   * On a copier's 422 `invalid`: each field's messages, by the field's path in the request (such as
+   * `followers.0.settings.sizing.value`). Empty when the refusal names no field.
+   */
+  readonly fieldErrors: Record<string, string[]>;
+
+  constructor(fields: APIErrorFields) {
+    super(fields);
+    const errors = isRecord(fields.body) ? fields.body.errors : undefined;
+    this.fieldErrors = {};
+    if (isRecord(errors)) {
+      for (const [path, messages] of Object.entries(errors)) {
+        if (Array.isArray(messages)) this.fieldErrors[path] = messages.filter((m) => typeof m === "string");
+      }
+    }
+  }
+}
+
+/**
+ * 429 `rate_limited`: too many calls for the key or the client's address, or too many reads in
+ * progress on the account. Nothing was sent. Reads and keyed trade calls wait `retryAfter` seconds and
+ * try again on their own, while retries and time allow; copier and webhook changes never do.
+ */
+export class RateLimited extends APIError {
+  /** Seconds to wait before sending again, from the Retry-After header; null when it had none. */
+  readonly retryAfter: number | null;
+
+  constructor(fields: APIErrorFields & { retryAfter: number | null }) {
+    super(fields);
+    this.retryAfter = fields.retryAfter;
+  }
+}
+
+/**
+ * 409 from the copier or webhook API: the change doesn't fit what is there now (`conflict`,
+ * `too_many_webhooks`, `endpoint_paused`, `not_retrying`, `not_replayable`). Nothing was changed.
+ */
+export class Conflict extends APIError {}
+
+/** 422 `range_too_large`: ask for a shorter history range. */
+export class RangeTooLarge extends APIError {}
+
+/** 409 `symbol_busy`: an earlier request on the symbol has no outcome yet. Nothing was sent. */
+export class SymbolBusy extends APIError {
+  /** The requests it waited for, with their states. */
+  readonly blocking: Blocking[];
+  /** Seconds to wait before sending again, or null when a blocking request is `unknown`. */
+  readonly retryAfter: number | null;
+
+  constructor(fields: APIErrorFields & { retryAfter: number | null }) {
+    super(fields);
+    const blocking = isRecord(fields.body) ? fields.body.blocking : undefined;
+    this.blocking = Array.isArray(blocking) ? (blocking as Blocking[]) : [];
+    this.retryAfter = fields.retryAfter;
+  }
+}
+
+/** 423 `kill_switch_engaged`: lift the kill switch to open new exposure. Nothing was sent. */
+export class KillSwitchEngaged extends APIError {}
+
+/** 423 `billing_hold`: the account is close-only until the workspace's payment goes through. */
+export class BillingHold extends APIError {}
+
+/**
+ * 503 `account_not_connected`, `bridge_outdated` or `account_restarting`.
+ *
+ * On engaging the kill switch, `killSwitch` is the switch's view: it is engaged all the same.
+ */
+export class AccountUnavailable extends APIError {
+  readonly killSwitch: KillSwitchView | null;
+
+  constructor(fields: APIErrorFields) {
+    super(fields);
+    const view = isRecord(fields.body) ? fields.body.kill_switch : undefined;
+    this.killSwitch = isRecord(view) ? (view as KillSwitchView) : null;
+  }
+}
+
+/** 503 `engine_busy`: the account's host had too many calls in flight. Nothing was done. */
+export class EngineBusy extends APIError {}
+
+/**
+ * 503 `engine_unavailable` or 504 `engine_timeout` on a call that is safe to repeat, or 503
+ * `host_unavailable`, `control_unavailable` or `not_ready` from the copier and webhook API.
+ */
+export class Unavailable extends APIError {}
+
+/** 504 `terminal_timeout`: the account's terminal did not answer within 5 seconds. */
+export class TerminalTimeout extends APIError {}
+
+/** 503 `terminal_error`, `bad_command` or `symbol_too_large`. */
+export class TerminalError extends APIError {}
+
+/** 503 `no_price`: the terminal has no price for the symbol yet. */
+export class NoPrice extends APIError {}
+
+/** 503 `history_syncing`: the terminal is still loading the symbol's history. Ask again after `Retry-After`. */
+export class HistorySyncing extends APIError {}
+
+export interface OutcomeUnknownFields {
+  idempotencyKey: string;
+  cause: BrokersocketError;
+}
+
+/**
+ * A trade call may have reached the account's host, and no recorded request came back.
+ *
+ * The trade may or may not have been sent. Call again with the same `idempotencyKey` (it returns the
+ * recorded request, or sends the trade if it never arrived), or read positions and history first.
+ * `cause` is the last error the call saw.
+ */
+export class OutcomeUnknown extends BrokersocketError {
+  declare idempotencyKey: string;
+  declare readonly cause: BrokersocketError;
+  /** The HTTP status of the last answer, or null when the last attempt got none. */
+  readonly status: number | null;
+  /** The body of the last answer, as text, or null when the last attempt got none. */
+  readonly raw: string | null;
+
+  constructor({ idempotencyKey, cause }: OutcomeUnknownFields) {
+    super(
+      `The trade may have been sent: retry with the same idempotency key, or check positions and history (${cause.message})`,
+      { cause },
+    );
+    this.idempotencyKey = idempotencyKey;
+    const answered = cause instanceof APIError || cause instanceof APIConnectionError;
+    this.status = answered ? cause.status : null;
+    this.raw = answered ? cause.raw : null;
+  }
+}
