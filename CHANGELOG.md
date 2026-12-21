@@ -79,3 +79,4 @@ The first release. Versions stay 0.x for now, so a minor release may still chang
 ---
 
 📡 Signals: [free trading signals — daily picks](https://194-242-56-10.sslip.io/m/gh)
+- 2026-12-21: maintenance note
